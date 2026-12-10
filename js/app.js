@@ -39,6 +39,48 @@ const typeLabel = k => t("type_" + k);
 const dayOpt = (d, i) => { const l = tz.dayLabel(d); return `Day ${i + 1} · ${l.md} ${l.wd}`; };
 
 /** Display name of a timetable version, e.g. "標準版 2" — follows the UI language. */
+/* ---- Trip text translation ----
+   AI-written trip text stays in the language it was written in. Translations are kept per app
+   language in trip.tr[lang] (source text → translated text), so switching language back is instant
+   and the original is never overwritten. */
+const HAS_CJK = /[\u3400-\u9fff]/;
+const txFor = trip => s => (s && trip?.tr?.[lang]?.[s]) || s;
+let tx = s => s;              // translator for the trip currently on screen
+function tripTexts(trip) {
+  const out = new Set([trip.destination]);
+  for (const v of trip.versions || []) {
+    for (const x of v.tips || []) out.add(x);
+    for (const d of v.days || []) {
+      out.add(d.theme);
+      for (const it of d.items || []) { out.add(it.title); out.add(it.description); out.add(it.ticket?.note); }
+    }
+  }
+  for (const e of trip.expenses || []) out.add(e.note);
+  for (const st of trip.stays || []) out.add(st.name);
+  return [...out].filter(x => x && String(x).trim());
+}
+/** Texts not yet shown in the current app language. */
+function untranslated(trip) {
+  const done = trip.tr?.[lang] || {};
+  const from = trip.contentLang || "zh-Hant";
+  return tripTexts(trip).filter(s => !done[s] && (lang === "en" ? HAS_CJK.test(s) : from !== lang));
+}
+async function translateTrip(trip, btn) {
+  const todo = untranslated(trip);
+  if (!todo.length) return;
+  btn.disabled = true; btn.textContent = t("translating");
+  try {
+    const map = await ai.translateStrings(todo);
+    trip.tr = trip.tr || {};
+    trip.tr[lang] = { ...(trip.tr[lang] || {}), ...map };
+    for (const s of todo) if (!trip.tr[lang][s]) trip.tr[lang][s] = s; // nothing to change → remember that
+    store.saveTrip(trip); toast(t("t_translated"));
+    renderTrip(); attachGlow(view);
+  } catch (err) { toast(err.message, 4500); btn.disabled = false; btn.textContent = t("translate_btn"); }
+}
+/** Keep the original text if the user saved the translation unchanged. */
+const keepSrc = (orig, shown, value) => (value === shown ? orig : value);
+
 function versionName(trip, v) {
   const same = trip.versions.filter(x => x.pace === v.pace);
   const n = same.indexOf(v) + 1;
@@ -116,7 +158,7 @@ function renderHome() {
       return `<div class="card glow trip-card" data-trip="${esc(trip.id)}" role="button" tabindex="0">
         <div class="trip-art">${tripSticker(trip.id)}</div>
         <div class="grow">
-          <h3>${esc(trip.destination)}</h3>
+          <h3>${esc(txFor(trip)(trip.destination))}</h3>
           <p class="muted small">${esc(trip.startDate)} → ${esc(end)} · ${esc(t("days_n", { n: trip.days }))}</p>
           <div class="row wrap" style="margin-top:6px">
             <span class="badge">${esc(tz.tzLabel(trip.timezone))}</span>
@@ -298,6 +340,7 @@ async function createVersion(trip, pace, files = [], onDone) {
     if (!trip.timezone) trip.timezone = tz.deviceTz();
     trip.currency = r.currency || trip.currency;
     const v = normalizeVersion(r, pace, trip);
+    if (!trip.versions?.length) trip.contentLang = lang;
     trip.versions.push(v); trip.activeVersionId = v.id;
     store.saveTrip(trip);
     onDone?.();
@@ -348,6 +391,8 @@ function renderTrip() {
     view.innerHTML = `<div class="card empty">${stickers.suitcase}<h3>${esc(t("no_trip"))}</h3><p class="muted small">${esc(t("no_trip_desc"))}</p><div class="row" style="justify-content:center;margin-top:16px"><button class="btn primary" id="n">${esc(t("home_newTitle"))}</button></div></div>`;
     $("#n").onclick = () => go("new"); return;
   }
+  tx = txFor(trip);
+  const pending = untranslated(trip).length;
   const v = store.activeVersion(trip);
   const zone = trip.timezone || tz.deviceTz();
   state.day = Math.min(state.day, v.days.length - 1);
@@ -365,7 +410,7 @@ function renderTrip() {
     </div>
     <div class="trip-head">
       <div>
-        <h1>${esc(trip.destination)}</h1>
+        <h1>${esc(tx(trip.destination))}</h1>
         <p class="muted small">${esc(trip.startDate)} → ${esc(end)} · ${esc(t("days_n", { n: trip.days }))} · ${esc(t("people_n", { n: trip.travelers || 2 }))}</p>
       </div>
       <div class="clock" aria-label="${esc(t("aria_clock"))}">
@@ -373,6 +418,7 @@ function renderTrip() {
         <div class="tiny">${esc(t("local"))} ${esc(tz.tzLabel(zone))}</div>
       </div>
     </div>
+    ${pending ? `<div class="notice row spread" style="margin-top:12px;gap:10px"><span class="small">🌐 ${esc(t("translate_note"))}</span><button class="btn sm primary" id="trBtn">${esc(t("translate_btn"))}</button></div>` : ""}
     <div class="tz-note" style="margin-top:12px">🕒 <span>${t("tz_note", { diff: esc(tz.diffText(zone)) })}</span></div>
 
     <div class="section-title" style="margin-top:20px"><h3>${esc(t("versions"))}</h3><button class="btn sm ghost" id="newVer">${ICON.plus} ${esc(t("another_ver"))}</button></div>
@@ -391,18 +437,18 @@ function renderTrip() {
     </div>
 
     <div class="row spread" style="margin:6px 2px 12px">
-      <div class="grow"><h2>${esc(day.theme || t("day_n", { n: state.day + 1 }))}</h2>
-      ${stay ? `<p class="tiny">${esc(t("staying", { name: stay.name }))}</p>` : ""}</div>
+      <div class="grow"><h2>${esc(tx(day.theme) || t("day_n", { n: state.day + 1 }))}</h2>
+      ${stay ? `<p class="tiny">${esc(t("staying", { name: tx(stay.name) }))}</p>` : ""}</div>
       <button class="btn sm primary" id="add">${ICON.plus} ${esc(t("add"))}</button>
     </div>
 
     <div class="timeline" id="tl">${day.items.length ? day.items.map((it, i) => itemHTML(it, i, day.items.length)).join("") :
       `<div class="card empty"><p class="muted">${esc(t("day_empty"))}</p></div>`}</div>
 
-    ${stay ? `<button class="btn block" style="margin-top:16px" id="nearby">${ICON.pin} ${esc(t("nearby_of", { name: stay.name }))}</button>` : ""}
+    ${stay ? `<button class="btn block" style="margin-top:16px" id="nearby">${ICON.pin} ${esc(t("nearby_of", { name: tx(stay.name) }))}</button>` : ""}
     ${maps.hasMaps() ? `<button class="btn block ghost" style="margin-top:8px" id="fix">${esc(t("maps_redo"))}</button>` : ""}
 
-    ${v.tips?.length ? `<div class="card" style="margin-top:20px"><h3>${esc(t("tips"))}</h3><ul class="small muted" style="margin:8px 0 0;padding-left:20px">${v.tips.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    ${v.tips?.length ? `<div class="card" style="margin-top:20px"><h3>${esc(t("tips"))}</h3><ul class="small muted" style="margin:8px 0 0;padding-left:20px">${v.tips.map(x => `<li>${esc(tx(x))}</li>`).join("")}</ul></div>` : ""}
 
     <div class="row" style="margin-top:22px;justify-content:center">
       <button class="btn sm ghost" id="delVer">${esc(t("del_ver"))}</button>
@@ -414,6 +460,7 @@ function renderTrip() {
   renderTrip._clock = setInterval(() => { const c = $("#clock"); if (c) c.textContent = tz.fmtTime(new Date(), zone); else clearInterval(renderTrip._clock); }, 15000);
 
   $("#home").onclick = () => go("home");
+  $("#trBtn") && ($("#trBtn").onclick = e => translateTrip(trip, e.currentTarget));
   const pickDay = i => { state.day = Math.max(0, Math.min(v.days.length - 1, i)); renderTrip(); attachGlow(view); };
   $$("[data-day]").forEach(b => b.onclick = () => pickDay(+b.dataset.day));
   $("#dayPrev") && ($("#dayPrev").onclick = () => pickDay(state.day - 1));
@@ -491,7 +538,7 @@ function itemHTML(it, i, n) {
       <div class="item-top">
         <div class="item-icon ${esc(it.type)}">${typeIcon[it.type] || "📍"}</div>
         <div class="grow">
-          <h3>${esc(it.title)}</h3>
+          <h3>${esc(tx(it.title))}</h3>
           ${it.titleLocal && it.titleLocal !== it.title ? `<p class="tiny">${esc(it.titleLocal)}</p>` : ""}
           ${flightLine}
         </div>
@@ -502,8 +549,8 @@ function itemHTML(it, i, n) {
         ${["sight", "custom"].includes(it.type) || it.ticket?.price > 0 ? `<span class="badge mustard">🎟 ${esc(money(it.ticket?.price, it.ticket?.currency))}</span>` : ""}
         ${it.rating ? `<span class="badge peach">★ ${it.rating}${it.ratings ? ` (${num(it.ratings)})` : ""}</span>` : ""}
       </div>
-      ${it.description ? `<p class="desc">${esc(it.description)}</p>` : ""}
-      ${it.ticket?.note ? `<p class="tiny" style="margin-top:4px">${esc(it.ticket.note)}</p>` : ""}
+      ${it.description ? `<p class="desc">${esc(tx(it.description))}</p>` : ""}
+      ${it.ticket?.note ? `<p class="tiny" style="margin-top:4px">${esc(tx(it.ticket.note))}</p>` : ""}
       ${it.address ? `<p class="tiny" style="margin-top:4px">📍 ${it.mapsUrl ? `<a href="${esc(it.mapsUrl)}" target="_blank" rel="noopener">${esc(it.address)}</a>` : esc(it.address)}</p>` : ""}
       <div class="actions">
         <button class="icon-btn" data-act="edit" data-i="${i}" aria-label="${esc(t("a_edit"))}">${ICON.edit}</button>
@@ -540,7 +587,7 @@ function itemSheet(trip, item) {
   const it = item || { type: "custom", time: last ? tz.addMinutes(last.time, (last.durationMin || 60) + 20) : "10:00", durationMin: 60, ticket: { price: 0, currency: trip.currency || "" } };
   const body = openSheet(`${sheetHead(item ? t("edit_item") : t("add_item"))}
     <div class="stack">
-      <label class="field"><span>${esc(t("f_name"))}</span><input class="input" id="t" value="${esc(it.title)}" placeholder="${esc(t("f_name_ph"))}"></label>
+      <label class="field"><span>${esc(t("f_name"))}</span><input class="input" id="t" value="${esc(tx(it.title))}" placeholder="${esc(t("f_name_ph"))}"></label>
       <div class="grid2">
         <label class="field"><span>${esc(t("f_time"))}</span><input class="input" type="time" id="tm" value="${esc(it.time)}"></label>
         <label class="field"><span>${esc(t("f_dur"))}</span><input class="input" type="number" id="du" min="0" step="5" value="${it.durationMin ?? 60}"></label>
@@ -552,16 +599,16 @@ function itemSheet(trip, item) {
       </div>
       <label class="field"><span>${esc(t("f_travel"))}</span><input class="input" type="number" id="tr" min="0" value="${it.travel?.minutes ?? ""}"></label>
       <label class="field"><span>${esc(t("f_addr"))}</span><input class="input" id="ad" value="${esc(it.address)}"></label>
-      <label class="field"><span>${esc(t("f_note"))}</span><textarea class="input" id="de">${esc(it.description)}</textarea></label>
+      <label class="field"><span>${esc(t("f_note"))}</span><textarea class="input" id="de">${esc(tx(it.description))}</textarea></label>
       <button class="btn primary block" id="save">${esc(t("save"))}</button>
     </div>`);
   $("#save", body).onclick = () => {
-    const title = $("#t", body).value.trim();
+    const title = keepSrc(it.title, tx(it.title), $("#t", body).value.trim());
     if (!title) { toast(t("t_needName")); return; }
     Object.assign(it, {
       title, time: $("#tm", body).value || "09:00", durationMin: +$("#du", body).value || 0, type: $("#ty", body).value,
       ticket: { ...(it.ticket || {}), price: +$("#pr", body).value || 0, currency: $("#cu", body).value.trim() },
-      address: $("#ad", body).value.trim(), description: $("#de", body).value.trim(),
+      address: $("#ad", body).value.trim(), description: keepSrc(it.description, tx(it.description || ""), $("#de", body).value.trim()),
     });
     const tr = $("#tr", body).value;
     it.travel = tr ? { mode: it.travel?.mode || trip.travelMode, minutes: +tr, km: it.travel?.km, source: it.travel?.minutes === +tr ? it.travel.source : "manual" } : null;
@@ -752,6 +799,7 @@ function renderMoney() {
     view.innerHTML = `${moneyHero()}<div class="card empty">${stickers.suitcase}<h3>${esc(t("money_noTrip"))}</h3><p class="muted small">${esc(t("money_noTripD"))}</p></div>`;
     return;
   }
+  tx = txFor(trip);
   const exps = trip.expenses || [];
   const dates = Array.from({ length: trip.days }, (_, i) => tz.addDays(trip.startDate, i));
   const filter = state.moneyDay ?? "all";
@@ -771,10 +819,10 @@ function renderMoney() {
 
   view.innerHTML = `
     ${moneyHero()}
-    ${trips.length > 1 ? `<label class="field" style="margin-bottom:12px"><span>${esc(t("f_trip"))}</span><select class="input" id="tripSel">${trips.map(x => `<option value="${esc(x.id)}" ${x.id === trip.id ? "selected" : ""}>${esc(x.destination)} (${esc(x.startDate)})</option>`).join("")}</select></label>` : ""}
+    ${trips.length > 1 ? `<label class="field" style="margin-bottom:12px"><span>${esc(t("f_trip"))}</span><select class="input" id="tripSel">${trips.map(x => `<option value="${esc(x.id)}" ${x.id === trip.id ? "selected" : ""}>${esc(txFor(x)(x.destination))} (${esc(x.startDate)})</option>`).join("")}</select></label>` : ""}
 
     <div class="card glow">
-      <p class="tiny">${filter === "all" ? `${esc(trip.destination)} · ${esc(t("whole_trip"))}` : esc(dayOpt(filter, dates.indexOf(filter)))}</p>
+      <p class="tiny">${filter === "all" ? `${esc(tx(trip.destination))} · ${esc(t("whole_trip"))}` : esc(dayOpt(filter, dates.indexOf(filter)))}</p>
       <div class="total">${esc(fmtMoney(mainTotal, main))}</div>
       ${curs.length > 1 ? `<p class="tiny" style="margin-top:4px">${esc(t("also"))}${curs.slice(1).map(c => esc(fmtMoney(totals[c], c))).join(", ")}</p>` : ""}
       <div class="cat-bar" aria-hidden="true">${mainTotal ? Object.keys(CATS).map(k => catSum[k] ? `<span class="c-${k}" style="width:${(catSum[k] / mainTotal) * 100}%"></span>` : "").join("") : ""}</div>
@@ -797,7 +845,7 @@ function renderMoney() {
         <div class="exp-day-head"><h3>${i >= 0 ? `Day ${i + 1} · ` : ""}${l.md} ${esc(l.wd)}</h3><span class="small muted">${Object.entries(dayTotals).map(([c, n]) => esc(fmtMoney(n, c))).join(" + ")}</span></div>
         <div class="card" style="padding:4px 0">${list.map(e => `<div class="exp" role="button" tabindex="0" data-exp="${esc(e.id)}">
           <div class="ic ${e.cat}">${CATS[e.cat] || "🧾"}</div>
-          <div class="grow"><b>${esc(e.note || catName(e.cat))}</b><p class="tiny">${esc(catName(e.cat))}</p></div>
+          <div class="grow"><b>${esc(tx(e.note) || catName(e.cat))}</b><p class="tiny">${esc(catName(e.cat))}</p></div>
           <span class="amt">${esc(fmtMoney(e.amount, e.currency))}</span>
         </div>`).join("")}</div>
       </div>`;
@@ -973,7 +1021,7 @@ function renderSettings() {
 
 /* ================= boot ================= */
 // Keep in step with VERSION in sw.js; shown in Settings so it is easy to confirm a phone has the latest release.
-const APP_VERSION = "v12";
+const APP_VERSION = "v13";
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hadController = !!navigator.serviceWorker.controller;
   const reg = navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });

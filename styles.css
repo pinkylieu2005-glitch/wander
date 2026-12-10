@@ -49,11 +49,11 @@
   --font: "Clash Display", "Huninn", "Jua", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
   --spring: cubic-bezier(.34, 1.56, .64, 1);
 }
-/* Simplified Chinese: Huninn lacks many simplified glyphs, so use a rounded SC font first. */
-html:lang(zh-Hans) { --font: "Clash Display", "ZCOOL KuaiLe", "Huninn", "Jua", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+/* Simplified Chinese: one complete SC font (Noto Sans SC) so no character falls back to another font. */
+html:lang(zh-Hans) { --font: "Clash Display", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
 /* Simplified text inside other languages (e.g. the "简体中文" button) gets the same SC font,
    otherwise 简 falls back to a different system font. */
-:lang(zh-Hans) { font-family: "Clash Display", "ZCOOL KuaiLe", "Huninn", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+:lang(zh-Hans) { font-family: "Clash Display", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }

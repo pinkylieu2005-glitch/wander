@@ -244,3 +244,26 @@ export async function scanReceipts(files, trip, { dates = [], dayCurrencies = {}
   });
   return r.items || [];
 }
+
+/* ---------- 5. Translate trip text into the chosen app language ---------- */
+export async function translateStrings(strings) {
+  const schema = S({ items: { type: "array", items: S({ i: int, text: str }) } });
+  const out = {};
+  for (let start = 0; start < strings.length; start += 120) {
+    const chunk = strings.slice(start, start + 120);
+    const r = await callJSON({
+      system: [
+        `你係旅遊翻譯。將每段文字翻譯成${aiLanguage()}，保持原本意思同語氣，句子自然。`,
+        "規則：",
+        "1. 地名、景點、餐廳名用目標語言最常見嘅叫法；冇通用譯名就保留原文。",
+        "2. 航班號、訂單編號、貨幣代碼、數字、價錢、時間、地址門牌唔好改。",
+        "3. 已經係目標語言嘅文字原樣交返。",
+        "4. 每段用返原本嘅 i 回覆，一段都唔好漏。",
+      ].join("\n"),
+      content: [{ type: "text", text: JSON.stringify(chunk.map((text, k) => ({ i: start + k, text }))) }],
+      schema, maxTokens: 16000, effort: "low",
+    });
+    for (const x of r.items || []) if (strings[x.i] != null && x.text) out[strings[x.i]] = x.text;
+  }
+  return out;
+}
