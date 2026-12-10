@@ -861,6 +861,7 @@ function renderSettings() {
       <p class="tiny">${esc(t("backup_note"))}</p>
       <div class="row"><button class="btn sm" id="exp">${esc(t("export"))}</button><button class="btn sm" id="impB">${esc(t("import"))}</button><input type="file" id="impF" accept="application/json" hidden></div>
     </div>
+    <p class="tiny" style="text-align:center;margin-top:18px">Wander ${APP_VERSION}</p>
   `;
   $("#save").onclick = () => {
     store.saveSettings({ claudeKey: $("#ck").value.trim(), model: $("#md").value, mapsKey: $("#mk").value.trim(), travelMode: $("#tm").value });
@@ -881,5 +882,14 @@ function renderSettings() {
 }
 
 /* ================= boot ================= */
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+// Keep in step with VERSION in sw.js; shown in Settings so it is easy to confirm a phone has the latest release.
+const APP_VERSION = "v7";
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
+  // When a new release takes over, reload once so the page uses the new files.
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (hadController && !sessionStorage.getItem("wander.reloaded")) { sessionStorage.setItem("wander.reloaded", "1"); location.reload(); }
+  });
+}
 render();
