@@ -973,7 +973,7 @@ function renderSettings() {
 
 /* ================= boot ================= */
 // Keep in step with VERSION in sw.js; shown in Settings so it is easy to confirm a phone has the latest release.
-const APP_VERSION = "v10";
+const APP_VERSION = "v11";
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hadController = !!navigator.serviceWorker.controller;
   const reg = navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
