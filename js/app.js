@@ -526,7 +526,8 @@ function openSheet(html) {
   attachGlow(sheet);
   return $(".sheet-body", sheet);
 }
-function closeSheet() { sheet.hidden = true; sheet.innerHTML = ""; }
+let reloadAfterSheet = null; // set when a new version arrives while a sheet is open
+function closeSheet() { sheet.hidden = true; sheet.innerHTML = ""; if (reloadAfterSheet) reloadAfterSheet(); }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
 
 const sheetHead = title => `<div class="row spread" style="margin-bottom:16px"><h2>${esc(title)}</h2><button class="icon-btn" data-close aria-label="${esc(t("a_close"))}">${ICON.x}</button></div>`;
@@ -972,13 +973,21 @@ function renderSettings() {
 
 /* ================= boot ================= */
 // Keep in step with VERSION in sw.js; shown in Settings so it is easy to confirm a phone has the latest release.
-const APP_VERSION = "v9";
+const APP_VERSION = "v10";
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
-  // When a new release takes over, reload once so the page uses the new files.
+  const reg = navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
+  const checkForUpdate = () => reg.then(r => r.update()).catch(() => {});
+  checkForUpdate();
+  // Phones keep the app alive in the background, so also check whenever it comes back to the front.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
+  // When a new release takes over, reload so the page runs the new code. If a sheet is open
+  // (the user may be typing), wait until it closes.
+  let reloading = false;
+  const reloadNow = () => { if (!reloading) { reloading = true; location.reload(); } };
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (hadController && !sessionStorage.getItem("wander.reloaded")) { sessionStorage.setItem("wander.reloaded", "1"); location.reload(); }
+    if (!hadController) return; // first install: the page is already current
+    if (sheet.hidden) reloadNow(); else reloadAfterSheet = reloadNow;
   });
 }
 render();
