@@ -6,6 +6,8 @@ import { stickers, tripSticker, typeIcon } from "./stickers.js";
 import { moveTabPill, attachGlow } from "./fx.js";
 import { t, lang, setLang, LANGS, intlLocale } from "./i18n.js";
 import { COMMON, currencyName, dayCurrency, tripCurrencies } from "./currency.js";
+import * as images from "./images.js";
+import { STUB_COLORS, stubHTML, newSerial, stubsImage } from "./stubs.js";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -114,18 +116,23 @@ function render() {
   closeSheet();
   applyChrome();
   view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
-  ({ home: renderHome, new: renderNew, trip: renderTrip, money: renderMoney, settings: renderSettings }[route] || renderHome)();
-  $$(".tab").forEach(tab => tab.classList.toggle("active", tab.dataset.route === route));
+  if (route === "album" && id) state.albumMode = id;
+  ({ home: renderHome, new: renderNew, trip: renderTrip, money: renderMoney, settings: renderSettings, me: renderMe, album: renderAlbum }[route] || renderHome)();
+  // Me, the stub album and Settings all live under the Me tab.
+  const tabRoute = ["me", "album", "settings"].includes(route) ? "me" : route;
+  $$(".tab").forEach(tab => tab.classList.toggle("active", tab.dataset.route === tabRoute));
   // Labels can change width when the language changes, so wait a frame before placing the pill.
-  requestAnimationFrame(() => moveTabPill($("#tabPill"), $(`.tab[data-route="${route}"]`) || $(".tab")));
+  requestAnimationFrame(() => moveTabPill($("#tabPill"), $(`.tab[data-route="${tabRoute}"]`) || $(".tab")));
   attachGlow(view);
   window.scrollTo({ top: 0 });
+  if (route === "trip") focusPlan();
 }
 
 $$(".tab").forEach(tab => tab.addEventListener("click", () => {
   const r = tab.dataset.route;
   go((r === "trip" || r === "money") && state.tripId ? `${r}/${state.tripId}` : r);
 }));
+new MutationObserver(() => images.hydrate(document)).observe(document.body, { childList: true, subtree: true });
 window.addEventListener("resize", () => moveTabPill($("#tabPill"), $(".tab.active"), { instant: true }));
 
 /* ================= Home ================= */
@@ -156,7 +163,7 @@ function renderHome() {
     ${trips.length ? trips.map(trip => {
       const end = tz.addDays(trip.startDate, trip.days - 1);
       return `<div class="card glow trip-card" data-trip="${esc(trip.id)}" role="button" tabindex="0">
-        <div class="trip-art">${tripSticker(trip.id)}</div>
+        <div class="trip-art">${(() => { const c = store.listStubs().find(x => x.tripId === trip.id && x.isCover && x.imageUrl); return c ? `<img class="trip-cover" alt="" data-img="${esc(c.imageUrl)}">` : tripSticker(trip.id); })()}</div>
         <div class="grow">
           <h3>${esc(txFor(trip)(trip.destination))}</h3>
           <p class="muted small">${esc(trip.startDate)} → ${esc(end)} · ${esc(t("days_n", { n: trip.days }))}</p>
@@ -392,6 +399,7 @@ function renderTrip() {
     $("#n").onclick = () => go("new"); return;
   }
   tx = txFor(trip);
+  stubbed = new Set(store.listStubs().filter(x => x.tripId === trip.id).map(x => x.itineraryItemId));
   const pending = untranslated(trip).length;
   const v = store.activeVersion(trip);
   const zone = trip.timezone || tz.deviceTz();
@@ -496,6 +504,7 @@ function renderTrip() {
     const i = +b.dataset.i, items = day.items;
     const act = b.dataset.act;
     if (act === "edit") return itemSheet(trip, items[i]);
+    if (act === "stub") return stubSheet(trip, items[i], day);
     if (act === "cost") {
       const it = items[i], n = trip.travelers || 1, cat = itemCat(it.type);
       const each = it.ticket?.price || 0;
@@ -518,6 +527,7 @@ function swapTimes(items, a, b) {
   [items[a], items[b]] = [items[b], items[a]];
 }
 
+let stubbed = new Set();   // itinerary item ids that already have a ticket stub
 function itemHTML(it, i, n) {
   const endT = tz.addMinutes(it.time, it.durationMin || 0);
   let leg = "";
@@ -534,7 +544,8 @@ function itemHTML(it, i, n) {
   return `${leg}
   <div class="item">
     <div class="time">${esc(it.time)}<small>${esc(t("until", { t: endT }))}</small></div>
-    <div class="card glow">
+    <div class="card glow" data-item-id="${esc(it.id || "")}">
+      <button class="stamp-btn ${stubbed.has(it.id) ? "on" : ""}" data-act="stub" data-i="${i}" aria-label="${esc(stubbed.has(it.id) ? t("a_stub_on") : t("a_stub"))}" title="${esc(stubbed.has(it.id) ? t("a_stub_on") : t("a_stub"))}">${ICON_STAMP}</button>
       <div class="item-top">
         <div class="item-icon ${esc(it.type)}">${typeIcon[it.type] || "📍"}</div>
         <div class="grow">
@@ -551,6 +562,7 @@ function itemHTML(it, i, n) {
       </div>
       ${it.description ? `<p class="desc">${esc(tx(it.description))}</p>` : ""}
       ${it.ticket?.note ? `<p class="tiny" style="margin-top:4px">${esc(tx(it.ticket.note))}</p>` : ""}
+      ${it.photos?.length ? `<div class="item-photos">${it.photos.slice(0, 3).map(p => `<img alt="" data-img="${esc(p)}">`).join("")}</div>` : ""}
       ${it.address ? `<p class="tiny" style="margin-top:4px">📍 ${it.mapsUrl ? `<a href="${esc(it.mapsUrl)}" target="_blank" rel="noopener">${esc(it.address)}</a>` : esc(it.address)}</p>` : ""}
       <div class="actions">
         <button class="icon-btn" data-act="edit" data-i="${i}" aria-label="${esc(t("a_edit"))}">${ICON.edit}</button>
@@ -969,10 +981,460 @@ function scanSheet(trip) {
   };
 }
 
+/* ================= Ticket stubs ================= */
+/** Animations are off when the system asks for reduced motion or the user turned them off in Me. */
+const motionOff = () => !!store.getSettings().reduceMotion || matchMedia("(prefers-reduced-motion: reduce)").matches;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+/** Short haptic tick where supported (only after the user has interacted, as browsers require). */
+const buzz = ms => { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); };
+/** Never let a paused animation (e.g. a background tab) hold up the app. */
+const settle = (anim, ms) => Promise.race([anim.finished.catch(() => {}), wait(ms)]);
+const ICON_STAMP = '<svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6h3a2 2 0 0 1 2 2v3H5v-3a2 2 0 0 1 2-2h3zM5 17h14M7 21h10"/></svg>';
+const ICON_CHEV = '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>';
+
+/** City shown on a stub: the item's area, else the first place name in the trip destination. */
+function cityGuess(trip, it) {
+  const T = txFor(trip);
+  const area = (it.area || "").trim();
+  if (area) return T(area) === area ? area : T(area);
+  return T(trip.destination).split(/[（(，,、·/|]/)[0].trim();
+}
+
+/** Where an itinerary item lives: { version, dayIndex } or null. */
+function findItem(trip, itemId) {
+  for (const v of trip.versions || []) {
+    const di = (v.days || []).findIndex(d => (d.items || []).some(it => it.id === itemId));
+    if (di >= 0) return { version: v, dayIndex: di, item: v.days[di].items.find(it => it.id === itemId) };
+  }
+  return null;
+}
+
+/** "Make a memory" sheet: live preview, photo picker, framing, details, colour, stamp. */
+function stubSheet(trip, it, day) {
+  if (!it.id) { it.id = store.uid(); store.saveTrip(trip); }
+  const existing = store.stubForItem(it.id);
+  const T = txFor(trip);
+  const s = existing ? { ...existing, crop: { x: 50, y: 50, z: 1, ...(existing.crop || {}) } } : {
+    id: store.uid(), tripId: trip.id, itineraryItemId: it.id,
+    title: T(trip.destination), city: cityGuess(trip, it), date: day.date, serialNumber: newSerial(),
+    note: T(it.title), imageUrl: it.photos?.[0] || "", crop: { x: 50, y: 50, z: 1 }, colorTheme: "ivory",
+    isCover: false, createdAt: Date.now(), tripTitle: T(trip.destination), lat: it.lat ?? null, lng: it.lng ?? null,
+  };
+  const photos = () => [...new Set([...(it.photos || []), ...(s.imageUrl ? [s.imageUrl] : [])])];
+  let adjusting = false;
+
+  const body = openSheet(`
+    <div class="row spread" style="margin-bottom:12px">
+      <div><p class="stub-sheet-kick">${esc(t("stub_kicker"))}</p><h2>${esc(existing ? t("stub_edit") : t("stub_make"))}</h2></div>
+      <button class="icon-btn" data-close aria-label="${esc(t("a_close"))}">${ICON.x}</button>
+    </div>
+    <div class="stub-preview" id="pv"></div>
+    <div class="stub-adjust" id="adj" hidden>
+      <p class="tiny">${esc(t("stub_drag"))}</p>
+      <label class="row" style="gap:10px"><span class="small">${esc(t("stub_zoom"))}</span><input type="range" id="zm" min="1" max="3" step="0.05" value="${s.crop.z}" style="flex:1"></label>
+    </div>
+    <h3 class="stub-label">${esc(t("stub_photos"))}</h3>
+    <div class="photo-row" id="ph"></div>
+    <input type="file" id="pf" accept="image/*" multiple hidden>
+    <h3 class="stub-label">${esc(t("stub_form"))}</h3>
+    <div class="stack">
+      <div class="grid2">
+        <label class="field"><span>${esc(t("f_stub_title"))}</span><input class="input" id="sT" value="${esc(s.title)}"></label>
+        <label class="field"><span>${esc(t("f_stub_city"))}</span><input class="input" id="sC" value="${esc(s.city)}"></label>
+      </div>
+      <div class="grid2">
+        <label class="field"><span>${esc(t("f_stub_date"))}</span><input class="input" type="date" id="sD" value="${esc(s.date)}"></label>
+        <label class="field"><span>${esc(t("f_stub_serial"))}</span><input class="input" id="sS" inputmode="numeric" maxlength="12" value="${esc(s.serialNumber)}"></label>
+      </div>
+      <label class="field"><span>${esc(t("f_stub_note"))}</span><input class="input" id="sN" value="${esc(s.note)}"></label>
+    </div>
+    <h3 class="stub-label">${esc(t("stub_color"))}</h3>
+    <div class="swatches" role="radiogroup" aria-label="${esc(t("stub_color"))}">
+      ${Object.entries(STUB_COLORS).map(([k, c]) => `<button class="swatch" role="radio" data-color="${k}" aria-checked="${s.colorTheme === k}" aria-label="${esc(t("color_" + k))}" title="${esc(t("color_" + k))}" style="--sw:${c}"></button>`).join("")}
+    </div>
+    <button class="btn stamp block" id="sv" style="margin-top:18px">${ICON_STAMP} ${esc(existing ? t("stub_update") : t("stub_save"))}</button>`);
+
+  const pv = $("#pv", body);
+  const drawPreview = async () => {
+    const src = s.imageUrl ? await images.urlFor(s.imageUrl) : "";
+    pv.innerHTML = stubHTML(s, { src, placeholder: typeIcon[it.type] || "🎫", cls: existing ? "" : "unstamped" }) +
+      (s.imageUrl ? `<button class="adjust-btn" id="adjB" aria-pressed="${adjusting}">✂︎ ${esc(adjusting ? t("stub_adjust_done") : t("stub_adjust"))}</button>` : "");
+    pv.classList.toggle("adjusting", adjusting);
+    $("#adjB", pv) && ($("#adjB", pv).onclick = () => { adjusting = !adjusting; $("#adj", body).hidden = !adjusting; drawPreview(); });
+    bindDrag();
+  };
+  // Drag the photo to move the framing (updates the <img> directly for smooth dragging).
+  const bindDrag = () => {
+    const box = $(".stub-photo", pv), img = $(".stub-photo img", pv);
+    if (!box || !img) return;
+    box.onpointerdown = e => {
+      if (!adjusting) return;
+      e.preventDefault(); box.setPointerCapture(e.pointerId);
+      const r = box.getBoundingClientRect(), start = { x: e.clientX, y: e.clientY, cx: s.crop.x, cy: s.crop.y };
+      box.onpointermove = m => {
+        s.crop.x = Math.max(0, Math.min(100, start.cx - (m.clientX - start.x) / r.width * 100 / s.crop.z));
+        s.crop.y = Math.max(0, Math.min(100, start.cy - (m.clientY - start.y) / r.height * 100 / s.crop.z));
+        img.style.objectPosition = `${s.crop.x}% ${s.crop.y}%`; img.style.transformOrigin = `${s.crop.x}% ${s.crop.y}%`;
+      };
+      box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; };
+    };
+  };
+  $("#zm", body).oninput = e => { s.crop.z = +e.target.value; const img = $(".stub-photo img", pv); if (img) img.style.transform = `scale(${s.crop.z})`; };
+
+  const drawPhotos = () => {
+    $("#ph", body).innerHTML = `
+      <button class="ph-tile none" data-ph="" aria-pressed="${!s.imageUrl}">${esc(t("stub_no_photo"))}</button>
+      ${photos().map(ref => `<button class="ph-tile" data-ph="${esc(ref)}" aria-pressed="${s.imageUrl === ref}"><img alt="" data-img="${esc(ref)}"></button>`).join("")}
+      <button class="ph-tile add" id="phAdd">${ICON.plus}<span>${esc(t("stub_add_photo"))}</span></button>`;
+    images.hydrate($("#ph", body));
+    $$("[data-ph]", body).forEach(b => b.onclick = () => {
+      s.imageUrl = b.dataset.ph; s.crop = { x: 50, y: 50, z: 1 }; $("#zm", body).value = 1;
+      if (!s.imageUrl) { adjusting = false; $("#adj", body).hidden = true; }
+      drawPhotos(); drawPreview();
+    });
+    $("#phAdd", body).onclick = () => $("#pf", body).click();
+  };
+  $("#pf", body).onchange = async e => {
+    const files = [...e.target.files]; e.target.value = "";
+    for (const f of files) {
+      try {
+        const ref = await images.addPhoto(f);
+        it.photos = [...(it.photos || []), ref];
+        s.imageUrl = ref; s.crop = { x: 50, y: 50, z: 1 };
+      } catch { toast(t("t_photo_fail")); }
+    }
+    store.saveTrip(trip);
+    drawPhotos(); drawPreview();
+  };
+  const bindText = (id, key) => { $(id, body).oninput = e => { s[key] = e.target.value; drawPreview(); }; };
+  bindText("#sT", "title"); bindText("#sC", "city"); bindText("#sD", "date"); bindText("#sS", "serialNumber"); bindText("#sN", "note");
+  $$("[data-color]", body).forEach(b => b.onclick = () => {
+    s.colorTheme = b.dataset.color;
+    $$("[data-color]", body).forEach(x => x.setAttribute("aria-checked", x === b));
+    $(".stub", pv)?.style.setProperty("--stub", STUB_COLORS[s.colorTheme]);
+  });
+
+  $("#sv", body).onclick = async () => {
+    $("#sv", body).disabled = true;
+    s.serialNumber = (s.serialNumber || "").trim() || newSerial();
+    store.saveStub(s);
+    if (!existing && !motionOff()) await stampAndFly(pv);
+    else closeSheet();
+    toast(existing ? t("t_stub_updated") : t("t_stub_saved"));
+    if (state.route === "trip") { renderTrip(); attachGlow(view); }
+  };
+  drawPhotos(); drawPreview();
+}
+
+/** Stamp lands on the preview, the stub tears off and flies into the Me tab. */
+async function stampAndFly(pv) {
+  const stub = $(".stub", pv);
+  stub.classList.remove("unstamped"); stub.classList.add("stamping");
+  buzz(18);
+  await wait(480);
+  const r = stub.getBoundingClientRect();
+  const fly = stub.cloneNode(true);
+  fly.classList.add("stub-fly");
+  Object.assign(fly.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+  document.body.appendChild(fly);
+  closeSheet();
+  const icon = $('.tab[data-route="me"] svg') || $('.tab[data-route="me"]');
+  const ir = icon.getBoundingClientRect();
+  const dx = ir.left + ir.width / 2 - (r.left + r.width / 2), dy = ir.top + ir.height / 2 - (r.top + r.height / 2);
+  const anim = fly.animate([
+    { transform: "translate(0,0) rotate(0) scale(1)", opacity: 1 },
+    { transform: "translate(6px,-18px) rotate(-6deg) scale(1.02)", opacity: 1, offset: .22 },
+    { transform: `translate(${dx}px,${dy}px) rotate(-24deg) scale(.06)`, opacity: .5 },
+  ], { duration: 820, easing: "cubic-bezier(.55,.05,.7,.2)" });
+  await settle(anim, 1100);
+  fly.remove();
+  const tab = $('.tab[data-route="me"]');
+  tab.classList.remove("bump"); void tab.offsetWidth; tab.classList.add("bump");
+}
+
+/** Album → trip: select, flip out, open the trip at that plan, then let it breathe. */
+async function openStubTrip(stub, el) {
+  const trip = store.getTrip(stub.tripId);
+  if (!trip) { toast(t("t_trip_gone")); return; }
+  const where = findItem(trip, stub.itineraryItemId);
+  if (!motionOff() && el) {
+    el.classList.add("picked");
+    await wait(170);
+    const r = el.getBoundingClientRect();
+    const fly = el.cloneNode(true);
+    fly.classList.add("stub-fly"); fly.classList.remove("picked");
+    Object.assign(fly.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    document.body.appendChild(fly);
+    el.style.visibility = "hidden";
+    fly.animate([
+      { transform: "perspective(700px) rotateY(0) translate(0,0) scale(1)", opacity: 1 },
+      { transform: "perspective(700px) rotateY(-180deg) translate(-30px,-60px) scale(1.15)", opacity: 0 },
+    ], { duration: 520, easing: "cubic-bezier(.4,0,.2,1)" });
+    setTimeout(() => fly.remove(), 700);
+    await wait(260);
+  }
+  state.tripId = trip.id;
+  if (where) {
+    trip.activeVersionId = where.version.id; store.saveTrip(trip);
+    state.day = where.dayIndex; state.focusItem = stub.itineraryItemId;
+  } else {
+    const di = (store.activeVersion(trip).days || []).findIndex(d => d.date === stub.date);
+    state.day = Math.max(0, di); toast(t("t_item_gone"));
+  }
+  state.dayGrid = false;
+  go(`trip/${trip.id}`);
+}
+
+/** Scroll the focused plan into view and pulse it for 1.5s. */
+function focusPlan() {
+  const id = state.focusItem; state.focusItem = null;
+  if (!id) return;
+  requestAnimationFrame(() => {
+    const card = $(`[data-item-id="${CSS.escape(id)}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: "center", behavior: motionOff() ? "auto" : "smooth" });
+    if (motionOff()) return;
+    card.classList.remove("breathe"); void card.offsetWidth; card.classList.add("breathe");
+    setTimeout(() => card.classList.remove("breathe"), 1600);
+  });
+}
+
+/** Press-and-hold (or right-click / context-menu key) opens the menu; a normal tap opens the trip. */
+function bindStubPress(el, stub) {
+  let timer = null, fired = false, x = 0, y = 0;
+  el.addEventListener("pointerdown", e => {
+    fired = false; x = e.clientX; y = e.clientY;
+    timer = setTimeout(() => { fired = true; buzz(12); stubMenu(stub); }, 520);
+  });
+  el.addEventListener("pointermove", e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) clearTimeout(timer); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(n => el.addEventListener(n, () => clearTimeout(timer)));
+  el.addEventListener("click", e => { if (fired) { e.preventDefault(); return; } openStubTrip(stub, el); });
+  el.addEventListener("contextmenu", e => { e.preventDefault(); clearTimeout(timer); fired = true; stubMenu(stub); });
+  el.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openStubTrip(stub, el); }
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); stubMenu(stub); }
+  });
+}
+
+function stubMenu(stub) {
+  const body = openSheet(`${sheetHead(t("album"))}
+    <div class="stub-menu-preview">${stubHTML(stub)}</div>
+    <div class="stack" style="margin-top:14px">
+      <button class="btn block" id="mLong">🧾 ${esc(t("lp_share"))}</button>
+      <button class="btn block" id="mOne">🖼️ ${esc(t("lp_share_one"))}</button>
+      <button class="btn block" id="mCover" ${stub.isCover ? "disabled" : ""}>⭐ ${esc(t("lp_cover"))}</button>
+      <button class="btn block ghost" id="mDel" style="color:var(--coral)">${ICON.del} ${esc(t("lp_del"))}</button>
+    </div>`);
+  images.hydrate(body);
+  const sameTrip = () => store.listStubs().filter(s => s.tripId === stub.tripId).sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+  $("#mLong", body).onclick = () => {
+    const list = sameTrip(), trip = store.getTrip(stub.tripId);
+    const dates = list.map(s => s.date).filter(Boolean).sort();
+    shareImage(list, { heading: trip ? txFor(trip)(trip.destination) : stub.tripTitle, sub: `${dates[0] || ""} → ${dates[dates.length - 1] || ""} · ${t("stub_count", { n: list.length })}` });
+  };
+  $("#mOne", body).onclick = () => shareImage([stub]);
+  $("#mCover", body).onclick = () => { store.setCoverStub(stub); closeSheet(); toast(t("t_cover")); rerenderStubPages(); };
+  $("#mDel", body).onclick = () => {
+    if (!confirm(t("c_delStub"))) return;
+    store.deleteStub(stub.id); closeSheet(); toast(t("t_stubDel")); rerenderStubPages();
+  };
+}
+function rerenderStubPages() {
+  if (state.route === "album") renderAlbum(); else if (state.route === "me") renderMe(); else if (state.route === "trip") renderTrip();
+  attachGlow(view);
+}
+
+/** Render stubs to a PNG and offer share / download. */
+async function shareImage(list, opts = {}) {
+  const body = openSheet(`${sheetHead(t("share_title"))}<div class="loading-mini">…</div>`);
+  let blob;
+  try { blob = await stubsImage(list, opts); } catch { blob = null; }
+  if (!blob) { closeSheet(); toast(t("t_share_fail")); return; }
+  const url = URL.createObjectURL(blob);
+  const file = new File([blob], `wander-stub-${Date.now()}.png`, { type: "image/png" });
+  const canShare = !!navigator.canShare?.({ files: [file] });
+  body.innerHTML = `${sheetHead(t("share_title"))}
+    <img class="share-img" src="${url}" alt="">
+    <p class="tiny" style="margin:8px 0 12px">${esc(t("share_hint"))}</p>
+    <div class="row">
+      ${canShare ? `<button class="btn primary" id="shS">${esc(t("share_title"))}</button>` : ""}
+      <a class="btn" id="shD" href="${url}" download="${file.name}">${esc(t("share_save"))}</a>
+    </div>`;
+  $$("[data-close]", body).forEach(b => b.onclick = closeSheet);
+  $("#shS", body) && ($("#shS", body).onclick = () => navigator.share({ files: [file] }).catch(() => {}));
+}
+
+/* ---- Me ---- */
+function stubStats(list = store.listStubs()) {
+  return {
+    n: list.length,
+    trips: new Set(list.map(s => s.tripId)).size,
+    cities: new Set(list.map(s => (s.city || "").trim().toLowerCase()).filter(Boolean)).size,
+  };
+}
+function renderMe() {
+  const s = store.getSettings();
+  const trips = store.listTrips();
+  const stubs = store.listStubs().sort((a, b) => b.createdAt - a.createdAt);
+  const st = stubStats(stubs);
+  const days = trips.reduce((a, x) => a + (+x.days || 0), 0);
+  const name = s.nickname || t("nickname_ph");
+  view.innerHTML = `
+    <header class="hero"><div><p class="muted small">${esc(t("me_kicker"))}</p><h1>${esc(t("me_h1a"))}<span>${esc(t("me_h1b"))}</span></h1></div>${stickers.camera}</header>
+    <section class="card glow passport">
+      <div class="pp-avatar" aria-hidden="true">${esc([...name][0] || "旅")}</div>
+      <div class="grow">
+        <p class="pp-label">${esc(t("passport"))} · WANDER</p>
+        <label class="pp-name"><span class="sr">${esc(t("nickname"))}</span><input id="nick" value="${esc(s.nickname || "")}" placeholder="${esc(t("nickname_ph"))}" maxlength="24"></label>
+        <div class="pp-stats">
+          <div><b>${trips.length}</b><span>${esc(t("st_trips"))}</span></div>
+          <div><b>${days}</b><span>${esc(t("st_days"))}</span></div>
+          <div><b>${st.cities}</b><span>${esc(t("st_cities"))}</span></div>
+          <div><b>${st.n}</b><span>${esc(t("st_stubs"))}</span></div>
+        </div>
+      </div>
+    </section>
+
+    <button class="card glow album-entry" id="toAlbum" aria-label="${esc(t("album_open"))}">
+      <div class="row spread"><h3>🎫 ${esc(t("album"))}</h3><span class="chev">${ICON_CHEV}</span></div>
+      <p class="muted small">${esc(t("album_sum", { n: st.n, t: st.trips }))}</p>
+      ${stubs.length ? `<div class="mini-row">${stubs.slice(0, 8).map(x => stubHTML(x, { cls: "mini" })).join("")}</div>`
+        : `<p class="tiny" style="margin-top:8px">${esc(t("album_empty"))}</p>`}
+    </button>
+
+    <div class="card me-list">
+      <button class="me-row" id="toSettings"><span class="me-ic">⚙️</span><span class="grow"><b>${esc(t("me_settings"))}</b><small>${esc(t("me_settings_d"))}</small></span><span class="chev">${ICON_CHEV}</span></button>
+      <label class="me-row"><span class="me-ic">🌀</span><span class="grow"><b>${esc(t("me_motion"))}</b><small>${esc(t("me_motion_d"))}</small></span>
+        <input type="checkbox" class="switch" id="rm" ${s.reduceMotion ? "checked" : ""}></label>
+    </div>
+    <p class="tiny" style="text-align:center;margin-top:18px">Wander ${APP_VERSION}</p>`;
+  $("#nick").onchange = e => store.saveSettings({ nickname: e.target.value.trim() });
+  $("#toAlbum").onclick = () => go("album/time");
+  $("#toSettings").onclick = () => go("settings");
+  $("#rm").onchange = e => { store.saveSettings({ reduceMotion: e.target.checked }); };
+}
+
+/* ---- Stub album ---- */
+function renderAlbum() {
+  const mode = ["time", "trip", "map"].includes(state.albumMode) ? state.albumMode : "time";
+  const stubs = store.listStubs();
+  const st = stubStats(stubs);
+  const trips = store.listTrips();
+  const tabs = ["time", "trip", "map"].map(m => `<button class="chip" role="tab" data-mode="${m}" aria-selected="${m === mode}" aria-pressed="${m === mode}">${esc(t("view_" + m))}</button>`).join("");
+  const grid = list => `<div class="stub-grid">${list.map(s => stubHTML(s, { attrs: `data-stub="${esc(s.id)}" tabindex="0" role="button" aria-label="${esc(`${s.city} ${s.date} ${s.note}`)}"` })).join("")}</div>`;
+  const byDate = (a, b) => (b.date || "").localeCompare(a.date || "") || b.createdAt - a.createdAt;
+  let content = "";
+  if (!stubs.length) {
+    content = `<div class="card empty" style="margin-top:16px">${stickers.suitcase}<p class="muted">${esc(t("album_empty"))}</p>
+      ${trips.length ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn" id="demo">${esc(t("album_demo"))}</button></div>` : ""}</div>`;
+  } else if (mode === "time") {
+    const groups = {};
+    for (const s of [...stubs].sort(byDate)) (groups[s.date || ""] ||= []).push(s);
+    const fmt = new Intl.DateTimeFormat(intlLocale(), { month: "long", day: "numeric" });
+    content = Object.entries(groups).map(([d, list]) => `<section class="album-group">
+      <div class="album-head"><h3>${d ? esc(fmt.format(new Date(d + "T12:00:00"))) : "—"} <small>${esc(d.slice(0, 4))}</small></h3><span class="tiny">${esc(t("stub_count", { n: list.length }))}</span></div>
+      ${grid(list)}</section>`).join("");
+  } else if (mode === "trip") {
+    const groups = {};
+    for (const s of [...stubs].sort(byDate)) (groups[s.tripId] ||= []).push(s);
+    content = Object.entries(groups).map(([tid, list]) => {
+      const trip = trips.find(x => x.id === tid);
+      const title = trip ? txFor(trip)(trip.destination) : (list[0].tripTitle || "—");
+      const range = trip ? `${trip.startDate} → ${tz.addDays(trip.startDate, trip.days - 1)}` : "";
+      return `<details class="album-group trip-group" open>
+        <summary class="album-head"><h3>${esc(title)}</h3><span class="tiny">${esc(range)} · ${esc(t("stub_count", { n: list.length }))}</span></summary>
+        ${grid(list)}</details>`;
+    }).join("");
+  } else {
+    const city = state.albumCity || "";
+    const cities = {};
+    for (const s of stubs) { const k = (s.city || "—").trim(); (cities[k] ||= []).push(s); }
+    const shown = city ? (cities[city] || []) : stubs;
+    content = `${stubMap(stubs, city)}
+      <p class="tiny" style="margin:10px 2px">${esc(t("map_note"))}</p>
+      <div class="chips wrap" style="margin-bottom:12px">
+        <button class="chip" data-city="" aria-pressed="${!city}">${esc(t("map_all"))}</button>
+        ${Object.entries(cities).map(([c, l]) => `<button class="chip" data-city="${esc(c)}" aria-pressed="${c === city}">📍 ${esc(c)} · ${l.length}</button>`).join("")}
+      </div>
+      ${grid([...shown].sort(byDate))}`;
+  }
+  view.innerHTML = `
+    <div class="row spread" style="margin-bottom:10px">
+      <button class="icon-btn" id="back" aria-label="${esc(t("back"))}">${ICON.back}</button>
+      <h1 class="album-title">${esc(t("album"))}</h1><span style="width:44px"></span>
+    </div>
+    <div class="chips album-tabs" role="tablist">${tabs}</div>
+    <p class="album-stats">${esc(t("album_stats", { n: st.n, t: st.trips, c: st.cities }))}</p>
+    ${stubs.length ? `<p class="tiny" style="margin:-4px 2px 10px">${esc(t("stub_long_hint"))}</p>` : ""}
+    <div class="album-paper">${content}</div>`;
+  $("#back").onclick = () => go("me");
+  $$("[data-mode]").forEach(b => b.onclick = () => { state.albumMode = b.dataset.mode; go("album/" + b.dataset.mode); });
+  $$("[data-city]").forEach(b => b.onclick = () => { state.albumCity = b.dataset.city; renderAlbum(); });
+  $$("[data-pin]").forEach(p => p.onclick = () => { state.albumCity = p.dataset.pin; renderAlbum(); });
+  $$("[data-stub]").forEach(el => { const s = stubs.find(x => x.id === el.dataset.stub); if (s) bindStubPress(el, s); });
+  $("#demo") && ($("#demo").onclick = () => makeDemoStubs(trips[0]));
+}
+
+/** A small hand-drawn style map: pins placed by latitude/longitude, joined in date order. */
+function stubMap(stubs, active) {
+  const pts = stubs.filter(s => Number.isFinite(s.lat) && Number.isFinite(s.lng));
+  if (!pts.length) return "";
+  const W = 340, H = 200, P = 28;
+  const lats = pts.map(p => p.lat), lngs = pts.map(p => p.lng);
+  const midLat = (Math.min(...lats) + Math.max(...lats)) / 2, k = Math.cos(midLat * Math.PI / 180);
+  const minX = Math.min(...lngs) * k, maxX = Math.max(...lngs) * k, minY = Math.min(...lats), maxY = Math.max(...lats);
+  const span = Math.max(maxX - minX, maxY - minY, 0.02);
+  const sc = Math.min((W - P * 2) / span, (H - P * 2) / span);
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const X = s => W / 2 + (s.lng * k - cx) * sc, Y = s => H / 2 - (s.lat - cy) * sc;
+  const ordered = [...pts].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const byCity = {};
+  for (const p of pts) (byCity[(p.city || "—").trim()] ||= p);
+  // Only label pins that are not crowded by an already-labelled pin (the active city is always labelled).
+  const labelled = [];
+  const showLabel = (c, p) => {
+    const x = X(p), y = Y(p);
+    if (c !== active && labelled.some(q => Math.abs(q.x - x) < 70 && Math.abs(q.y - y) < 14)) return false;
+    labelled.push({ x, y }); return true;
+  };
+  const cityList = Object.entries(byCity).sort(([a], [b]) => (b === active) - (a === active));
+  return `<svg class="stub-map" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("view_map"))}">
+    <polyline points="${ordered.map(p => `${X(p).toFixed(1)},${Y(p).toFixed(1)}`).join(" ")}" class="route"/>
+    ${pts.map(p => `<circle cx="${X(p).toFixed(1)}" cy="${Y(p).toFixed(1)}" r="3.2" class="dot"/>`).join("")}
+    ${cityList.map(([c, p]) => `<g class="pin ${c === active ? "on" : ""}" data-pin="${esc(c)}" tabindex="0" role="button" aria-label="${esc(c)}">
+      <circle cx="${X(p).toFixed(1)}" cy="${Y(p).toFixed(1)}" r="7"/>${showLabel(c, p) ? `<text x="${(X(p) + 10).toFixed(1)}" y="${(Y(p) + 4).toFixed(1)}">${esc(c)}</text>` : ""}</g>`).join("")}
+  </svg>`;
+}
+
+/** Sample stubs from an existing trip so the album can be tried right away. */
+function makeDemoStubs(trip) {
+  if (!trip) return;
+  const v = store.activeVersion(trip);
+  const colors = Object.keys(STUB_COLORS);
+  const T = txFor(trip);
+  let n = 0;
+  for (const [di, d] of v.days.entries()) {
+    const it = d.items.find(x => ["sight", "food"].includes(x.type) && !store.stubForItem(x.id));
+    if (!it) continue;
+    if (!it.id) it.id = store.uid();
+    store.saveStub({
+      id: store.uid(), tripId: trip.id, itineraryItemId: it.id, title: T(trip.destination), city: cityGuess(trip, it),
+      date: d.date, serialNumber: newSerial(), note: T(it.title), imageUrl: it.photos?.[0] || "", crop: { x: 50, y: 50, z: 1 },
+      colorTheme: colors[di % colors.length], isCover: false, createdAt: Date.now() + di, tripTitle: T(trip.destination),
+      lat: it.lat ?? null, lng: it.lng ?? null,
+    });
+    if (++n >= 6) break;
+  }
+  store.saveTrip(trip);
+  toast(t("t_demo", { n }));
+  renderAlbum(); attachGlow(view);
+}
+
 /* ================= Settings ================= */
 function renderSettings() {
   const s = store.getSettings();
   view.innerHTML = `
+    <div class="row" style="margin-bottom:10px"><button class="icon-btn" id="back" aria-label="${esc(t("back"))}">${ICON.back}</button></div>
     <header class="hero"><div><p class="muted small">${esc(t("set_kicker"))}</p><h1>${esc(t("set_h1a"))}<span>${esc(t("set_h1b"))}</span></h1></div>${stickers.camera}</header>
     <div class="card stack">
       <h3>🤖 Claude AI</h3>
@@ -1005,8 +1467,12 @@ function renderSettings() {
     store.saveSettings({ claudeKey: $("#ck").value.trim(), model: $("#md").value, mapsKey: $("#mk").value.trim(), travelMode: $("#tm").value });
     toast(t("t_saved"));
   };
-  $("#exp").onclick = () => {
-    const blob = new Blob([JSON.stringify({ trips: store.listTrips() }, null, 2)], { type: "application/json" });
+  $("#back").onclick = () => go("me");
+  $("#exp").onclick = async () => {
+    const trips = store.listTrips(), stubs = store.listStubs();
+    const refs = [...stubs.map(x => x.imageUrl), ...trips.flatMap(tr => tr.versions.flatMap(v => v.days.flatMap(d => d.items.flatMap(it => it.photos || []))))];
+    const photos = await images.exportPhotos(refs);
+    const blob = new Blob([JSON.stringify({ trips, stubs, photos }, null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `wander-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   };
   $("#impB").onclick = () => $("#impF").click();
@@ -1014,6 +1480,8 @@ function renderSettings() {
     try {
       const data = JSON.parse(await e.target.files[0].text());
       (data.trips || []).forEach(x => store.saveTrip(x));
+      (data.stubs || []).forEach(x => store.saveStub(x));
+      await images.importPhotos(data.photos || {});
       toast(t("t_imported", { n: (data.trips || []).length }));
     } catch { toast(t("t_badFile")); }
   };
@@ -1021,7 +1489,7 @@ function renderSettings() {
 
 /* ================= boot ================= */
 // Keep in step with VERSION in sw.js; shown in Settings so it is easy to confirm a phone has the latest release.
-const APP_VERSION = "v13";
+const APP_VERSION = "v14";
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hadController = !!navigator.serviceWorker.controller;
   const reg = navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });

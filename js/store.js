@@ -37,6 +37,30 @@ export function saveTrip(trip) {
 }
 export function deleteTrip(id) { writeTrips(listTrips().filter(t => t.id !== id)); }
 
+/* ---- Ticket stubs ----
+   TicketStub: { id, tripId, itineraryItemId, title, city, date, serialNumber, note,
+     imageUrl ("idb:<id>" or ""), crop {x, y, z}, colorTheme, isCover, createdAt,
+     tripTitle (kept so the stub still reads well if its trip is deleted), lat, lng } */
+const STUBS = "wander.stubs";
+export function listStubs() {
+  try { return JSON.parse(localStorage.getItem(STUBS) || "[]"); }
+  catch { return []; }
+}
+function writeStubs(list) { localStorage.setItem(STUBS, JSON.stringify(list)); }
+export function saveStub(stub) {
+  const list = listStubs();
+  const i = list.findIndex(s => s.id === stub.id);
+  if (i >= 0) list[i] = stub; else list.unshift(stub);
+  writeStubs(list);
+  return stub;
+}
+export function deleteStub(id) { writeStubs(listStubs().filter(s => s.id !== id)); }
+export const stubForItem = itemId => listStubs().find(s => s.itineraryItemId === itemId) || null;
+/** Mark one stub as its trip's cover (and clear the others of that trip). */
+export function setCoverStub(stub) {
+  writeStubs(listStubs().map(s => s.tripId === stub.tripId ? { ...s, isCover: s.id === stub.id } : s));
+}
+
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 /** The active version (timetable) of a trip. */
