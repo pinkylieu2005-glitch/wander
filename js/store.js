@@ -1,0 +1,45 @@
+// Local storage layer. Kept behind this small API so it can later be swapped
+// for Firebase (multi-device / commercial version) without touching the UI.
+
+const TRIPS = "wander.trips";
+const SETTINGS = "wander.settings";
+
+const DEFAULT_SETTINGS = {
+  claudeKey: "",
+  model: "claude-opus-5-5",
+  mapsKey: "",
+  travelMode: "DRIVING",
+};
+
+export function getSettings() {
+  try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS) || "{}") }; }
+  catch { return { ...DEFAULT_SETTINGS }; }
+}
+export function saveSettings(s) {
+  localStorage.setItem(SETTINGS, JSON.stringify({ ...getSettings(), ...s }));
+}
+
+export function listTrips() {
+  try { return JSON.parse(localStorage.getItem(TRIPS) || "[]"); }
+  catch { return []; }
+}
+function writeTrips(trips) { localStorage.setItem(TRIPS, JSON.stringify(trips)); }
+
+export function getTrip(id) { return listTrips().find(t => t.id === id) || null; }
+
+export function saveTrip(trip) {
+  const trips = listTrips();
+  trip.updatedAt = Date.now();
+  const i = trips.findIndex(t => t.id === trip.id);
+  if (i >= 0) trips[i] = trip; else trips.unshift(trip);
+  writeTrips(trips);
+  return trip;
+}
+export function deleteTrip(id) { writeTrips(listTrips().filter(t => t.id !== id)); }
+
+export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+/** The active version (timetable) of a trip. */
+export function activeVersion(trip) {
+  return trip.versions.find(v => v.id === trip.activeVersionId) || trip.versions[0];
+}
