@@ -345,6 +345,11 @@ textarea.input { min-height: 90px; resize: vertical; }
 /* one palette colour per category */
 .c-stay { background: var(--pine); } .c-ticket { background: var(--mocha); }
 .c-food { background: var(--berry); } .c-misc { background: var(--midnight); }
+.c-flight { background: #9C8C7A; }               /* taupe, deepened so it shows on the bar */
+.exp .ic.flight { background: var(--sage-soft); }
+.money-tools > select { flex: 1 1 160px; max-width: 260px; min-width: 0; }
+.money-tools > .row { flex-wrap: wrap; justify-content: flex-end; }
+.exp input[type="checkbox"] { accent-color: var(--pine); }
 .exp-day { margin-top: 18px; }
 .exp-day-head { display: flex; justify-content: space-between; align-items: baseline; margin: 0 4px 8px; }
 .exp { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }

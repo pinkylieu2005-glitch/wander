@@ -1,10 +1,10 @@
 // Offline cache so saved trips open without network.
 // Network-first and always revalidated (cache: "no-cache"), so a new release reaches phones
 // immediately instead of waiting out GitHub Pages' 10-minute browser cache.
-const VERSION = "v7";
+const VERSION = "v8";
 const CACHE = "wander-" + VERSION;
 const ASSETS = ["./", "index.html", "styles.css", "icon.svg", "manifest.webmanifest",
-  "js/app.js", "js/store.js", "js/tz.js", "js/ai.js", "js/maps.js", "js/stickers.js", "js/fx.js", "js/i18n.js"];
+  "js/app.js", "js/store.js", "js/tz.js", "js/ai.js", "js/maps.js", "js/stickers.js", "js/fx.js", "js/i18n.js", "js/currency.js"];
 
 self.addEventListener("install", e => {
   self.skipWaiting(); // take over from an older version right away

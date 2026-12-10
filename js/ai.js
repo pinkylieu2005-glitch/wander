@@ -221,3 +221,26 @@ export async function suggestNearby(trip, place, kind = "sight") {
   });
   return r.places;
 }
+
+/* ---------- 4. Scan receipts / tickets into expenses ---------- */
+export async function scanReceipts(files, trip, { dates = [], dayCurrencies = {} } = {}) {
+  const blocks = await filesToBlocks(files);
+  const schema = S({ items: { type: "array", items: S({
+    cat: { type: "string", enum: ["flight", "stay", "ticket", "food", "misc"] },
+    amount: num, currency: str, date: str, note: str,
+  }) } });
+  const r = await callJSON({
+    system: [
+      `你係旅行記帳助手，由收據、機票、門票、訂單截圖或 PDF 抽取實際付咗嘅錢。note 用${aiLanguage()}寫，簡短講係乜（例如商戶名、航班號、門票名）。`,
+      "規則：",
+      "1. 每張收據 / 每張機票 / 每個訂單一筆，用最後實付總額（含稅、服務費、行李費；唔好計找續或者已取消嘅項目）。同一張單入面明顯係唔同類別嘅獨立收費先拆開。",
+      "2. cat：機票 / 航空公司收費 = flight；酒店、Airbnb = stay；景點、門票、活動、交通卡 = ticket；餐廳、咖啡、超市食物 = food；其他 = misc。",
+      "3. currency 用 ISO 4217 三個大寫字母（例如 NZD、JPY、HKD）。收據冇寫就按商戶所在國家判斷。",
+      "4. date 用 YYYY-MM-DD：收據就用交易日；機票就用起飛日。睇唔到日子留空字串。",
+      "5. amount 係數字，冇貨幣符號、冇千位逗號。完全睇唔到收費就唔好列出嚟。",
+    ].join("\n"),
+    content: [...blocks, { type: "text", text: `行程：${trip.destination}，日子 ${dates[0] || ""} 至 ${dates[dates.length - 1] || ""}。每日大概所在地貨幣：${JSON.stringify(dayCurrencies)}。請列出以上文件嘅所有收費。` }],
+    schema, maxTokens: 8000, effort: "low",
+  });
+  return r.items || [];
+}

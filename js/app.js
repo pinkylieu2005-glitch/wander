@@ -5,6 +5,7 @@ import * as maps from "./maps.js";
 import { stickers, tripSticker, typeIcon } from "./stickers.js";
 import { moveTabPill, attachGlow } from "./fx.js";
 import { t, lang, setLang, LANGS, intlLocale } from "./i18n.js";
+import { COMMON, currencyName, dayCurrency, tripCurrencies } from "./currency.js";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -708,9 +709,28 @@ async function nearbySheet(trip, place, kind = "sight") {
 }
 
 /* ================= Expenses ================= */
-const CATS = { stay: "🛏️", ticket: "🎟️", food: "🍜", misc: "🧾" };
+const CATS = { flight: "✈️", stay: "🛏️", ticket: "🎟️", food: "🍜", misc: "🧾" };
 const catName = k => t("cat_" + k);
-const itemCat = type => ({ stay: "stay", food: "food", sight: "ticket" }[type] || "misc");
+const itemCat = type => ({ flight: "flight", stay: "stay", food: "food", sight: "ticket" }[type] || "misc");
+
+/** Currency <select>: this trip's currencies first, then common ones, then "other" (free text). */
+function currencyField(trip, value) {
+  const mine = tripCurrencies(trip);
+  const common = COMMON.filter(c => !mine.includes(c));
+  const known = [...mine, ...COMMON];
+  const other = value && !known.includes(value);
+  const opt = c => `<option value="${c}" ${c === value ? "selected" : ""}>${c} · ${esc(currencyName(c))}</option>`;
+  return `<select class="input" id="cuSel">
+      ${mine.length ? `<optgroup label="${esc(t("cur_trip"))}">${mine.map(opt).join("")}</optgroup>` : ""}
+      <optgroup label="${esc(t("cur_common"))}">${common.map(opt).join("")}</optgroup>
+      <option value="__other" ${other ? "selected" : ""}>${esc(t("cur_other"))}</option>
+    </select>
+    <input class="input" id="cuOther" maxlength="3" autocapitalize="characters" placeholder="${esc(t("cur_other_ph"))}" value="${other ? esc(value) : ""}" ${other ? "" : "hidden"} style="margin-top:8px">`;
+}
+function readCurrency(body) {
+  const v = $("#cuSel", body).value;
+  return v === "__other" ? $("#cuOther", body).value.trim().toUpperCase() : v;
+}
 const fmtMoney = (n, cur) => `${cur ? cur + " " : ""}${num(n)}`;
 
 /** Sum expenses per currency (no conversion — amounts in different currencies stay apart). */
@@ -760,12 +780,12 @@ function renderMoney() {
       <div class="cat-legend">${Object.entries(CATS).map(([k, ic]) => `<div><span class="dot c-${k}"></span>${ic} ${esc(catName(k))}<span class="amt">${esc(num(catSum[k]))}</span></div>`).join("")}</div>
     </div>
 
-    <div class="row spread" style="margin-top:18px">
-      <select class="input" id="dayF" style="max-width:230px">
+    <div class="row spread wrap money-tools" style="margin-top:18px">
+      <select class="input" id="dayF">
         <option value="all">${esc(t("all_days"))}</option>
         ${dates.map((d, i) => `<option value="${d}" ${filter === d ? "selected" : ""}>${esc(dayOpt(d, i))}</option>`).join("")}
       </select>
-      <button class="btn primary sm" id="addExp">${ICON.plus} ${esc(t("add_exp"))}</button>
+      <div class="row"><button class="btn sm" id="scanExp">📷 ${esc(t("scan_btn"))}</button><button class="btn primary sm" id="addExp">${ICON.plus} ${esc(t("add_exp"))}</button></div>
     </div>
 
     ${order.length ? order.map(d => {
@@ -785,6 +805,7 @@ function renderMoney() {
   $("#tripSel") && ($("#tripSel").onchange = e => { state.moneyDay = "all"; go(`money/${e.target.value}`); });
   $("#dayF").onchange = e => { state.moneyDay = e.target.value; renderMoney(); attachGlow(view); };
   $("#addExp").onclick = () => expenseSheet(trip, null, { date: filter !== "all" ? filter : todayInTrip(trip) });
+  $("#scanExp").onclick = () => scanSheet(trip);
   $$("[data-exp]", view).forEach(r => {
     const open = () => expenseSheet(trip, exps.find(e => e.id === r.dataset.exp));
     r.onclick = open; r.onkeydown = e => { if (e.key === "Enter") open(); };
@@ -799,7 +820,9 @@ function todayInTrip(trip) {
 }
 
 function expenseSheet(trip, exp, preset = {}) {
-  const e = exp || { cat: "food", amount: "", currency: trip.currency || "", note: "", date: trip.startDate, ...preset };
+  const e = exp || { cat: "food", amount: "", currency: "", note: "", date: trip.startDate, ...preset };
+  if (!e.currency) e.currency = dayCurrency(trip, e.date) || trip.currency || "";
+  let curTouched = !!exp || !!preset.currency;   // auto-follow the chosen day until the user picks one
   const dates = Array.from({ length: trip.days }, (_, i) => tz.addDays(trip.startDate, i));
   let cat = e.cat;
   const body = openSheet(`${sheetHead(exp ? t("exp_edit") : t("exp_new"))}
@@ -807,8 +830,9 @@ function expenseSheet(trip, exp, preset = {}) {
       <div class="chips" id="cats">${Object.entries(CATS).map(([k, ic]) => `<button class="chip" data-c="${k}" aria-pressed="${cat === k}">${ic} ${esc(catName(k))}</button>`).join("")}</div>
       <div class="grid2">
         <label class="field"><span>${esc(t("f_amount"))}</span><input class="input" type="number" inputmode="decimal" min="0" step="any" id="am" value="${esc(e.amount)}" placeholder="0"></label>
-        <label class="field"><span>${esc(t("f_cur"))}</span><input class="input" id="cu" value="${esc(e.currency)}" placeholder="NZD"></label>
+        <label class="field"><span>${esc(t("f_cur"))}</span>${currencyField(trip, e.currency)}</label>
       </div>
+      <p class="tiny" id="curHint" ${curTouched ? "hidden" : ""}>💱 ${esc(t("cur_auto"))}</p>
       <label class="field"><span>${esc(t("f_date"))}</span><select class="input" id="dt">${dates.map((d, i) => `<option value="${d}" ${e.date === d ? "selected" : ""}>${esc(dayOpt(d, i))}</option>`).join("")}</select></label>
       <label class="field"><span>${esc(t("f_note"))}</span><input class="input" id="nt" value="${esc(e.note)}" placeholder="${esc(t("exp_note_ph"))}"></label>
       <button class="btn primary block" id="save">${esc(t("save"))}</button>
@@ -816,11 +840,19 @@ function expenseSheet(trip, exp, preset = {}) {
     </div>`);
   $$("[data-c]", body).forEach(b => b.onclick = () => { cat = b.dataset.c; $$("[data-c]", body).forEach(x => x.setAttribute("aria-pressed", x === b)); });
   setTimeout(() => $("#am", body)?.focus(), 50);
+  $("#cuSel", body).onchange = ev => { curTouched = true; $("#curHint", body).hidden = true; $("#cuOther", body).hidden = ev.target.value !== "__other"; };
+  $("#dt", body).onchange = ev => {
+    if (curTouched) return;
+    const c = dayCurrency(trip, ev.target.value);
+    if (c && [...$("#cuSel", body).options].some(o => o.value === c)) $("#cuSel", body).value = c;
+  };
   const refresh = () => { closeSheet(); if (state.route === "money") { renderMoney(); attachGlow(view); } };
   $("#save", body).onclick = () => {
     const amount = parseFloat($("#am", body).value);
     if (!(amount >= 0)) { toast(t("t_needAmt")); return; }
-    Object.assign(e, { cat, amount, currency: $("#cu", body).value.trim().toUpperCase(), date: $("#dt", body).value, note: $("#nt", body).value.trim() });
+    const currency = readCurrency(body);
+    if (!/^[A-Z]{3}$/.test(currency)) { toast(t("t_badCur")); return; }
+    Object.assign(e, { cat, amount, currency, date: $("#dt", body).value, note: $("#nt", body).value.trim() });
     trip.expenses = trip.expenses || [];
     if (!exp) { e.id = store.uid(); e.createdAt = Date.now(); trip.expenses.push(e); }
     store.saveTrip(trip); toast(exp ? t("t_updated") : t("t_recorded", { m: fmtMoney(amount, e.currency) })); refresh();
@@ -829,6 +861,63 @@ function expenseSheet(trip, exp, preset = {}) {
     if (!confirm(t("c_delExp"))) return;
     trip.expenses = trip.expenses.filter(x => x.id !== exp.id); store.saveTrip(trip); refresh();
   });
+}
+
+/** Scan receipts / tickets with AI, review, then add as expenses. */
+function scanSheet(trip) {
+  const files = [];
+  const dates = Array.from({ length: trip.days }, (_, i) => tz.addDays(trip.startDate, i));
+  const body = openSheet(`${sheetHead(t("scan_title"))}
+    <p class="muted small">${esc(t("scan_desc"))}</p>
+    <div class="drop" style="margin-top:14px">
+      <input type="file" id="sf" multiple accept="image/*,.pdf" hidden>
+      <button class="btn sm" id="sp">📷 ${esc(t("scan_pick"))}</button>
+      <div class="files" id="sl"></div>
+    </div>
+    <button class="btn primary block" id="sg" style="margin-top:14px" disabled>${esc(t("scan_go"))}</button>
+    <div id="sr"></div>`);
+  const draw = () => { $("#sl", body).innerHTML = files.map(f => `<div class="file">${ai.fileEmoji(f.name)} <span class="name">${esc(f.name)}</span></div>`).join(""); $("#sg", body).disabled = !files.length; };
+  $("#sp", body).onclick = () => $("#sf", body).click();
+  $("#sf", body).onchange = ev => { files.push(...ev.target.files); ev.target.value = ""; draw(); };
+  $("#sg", body).onclick = async () => {
+    const b = $("#sg", body); b.disabled = true; b.textContent = t("scanning");
+    try {
+      const dayCurrencies = Object.fromEntries(dates.map(d => [d, dayCurrency(trip, d)]));
+      const found = (await ai.scanReceipts(files, trip, { dates, dayCurrencies }))
+        .filter(x => x.amount > 0)
+        .map(x => {
+          const inTrip = dates.includes(x.date);
+          const date = inTrip ? x.date : dates[0];
+          const currency = /^[A-Z]{3}$/.test((x.currency || "").toUpperCase()) ? x.currency.toUpperCase() : dayCurrency(trip, date);
+          return { cat: CATS[x.cat] ? x.cat : "misc", amount: x.amount, currency, date, note: x.note || "", moved: !inTrip };
+        });
+      b.textContent = t("scan_go"); b.disabled = false;
+      if (!found.length) { $("#sr", body).innerHTML = `<p class="notice" style="margin-top:14px">${esc(t("scan_none"))}</p>`; return; }
+      $("#sr", body).innerHTML = `<div class="card tight solid" style="margin-top:14px;padding:4px 0">
+          <p class="tiny" style="padding:8px 14px 0">${esc(t("scan_found", { n: found.length }))}</p>
+          ${found.map((x, i) => {
+            const di = dates.indexOf(x.date);
+            return `<label class="exp" style="cursor:pointer">
+              <input type="checkbox" data-pick="${i}" checked style="width:20px;height:20px;flex:none">
+              <div class="ic ${x.cat}">${CATS[x.cat]}</div>
+              <div class="grow"><b>${esc(x.note || catName(x.cat))}</b>
+                <p class="tiny">${esc(catName(x.cat))} · ${esc(dayOpt(x.date, di))}${x.moved ? " · " + esc(t("scan_outside")) : ""}</p></div>
+              <span class="amt">${esc(fmtMoney(x.amount, x.currency))}</span>
+            </label>`;
+          }).join("")}
+        </div>
+        <button class="btn primary block" id="sa" style="margin-top:12px">${esc(t("scan_add", { n: found.length }))}</button>`;
+      const picks = () => $("[data-pick]", body).filter(c => c.checked).map(c => found[+c.dataset.pick]);
+      $("[data-pick]", body).forEach(c => c.onchange = () => { const n = picks().length; $("#sa", body).textContent = t("scan_add", { n }); $("#sa", body).disabled = !n; });
+      $("#sa", body).onclick = () => {
+        const chosen = picks();
+        trip.expenses = trip.expenses || [];
+        for (const x of chosen) trip.expenses.push({ id: store.uid(), createdAt: Date.now(), cat: x.cat, amount: x.amount, currency: x.currency, date: x.date, note: x.note });
+        store.saveTrip(trip); closeSheet(); toast(t("t_scanAdded", { n: chosen.length }));
+        if (state.route === "money") { renderMoney(); attachGlow(view); }
+      };
+    } catch (err) { toast(err.message, 4500); b.disabled = false; b.textContent = t("scan_go"); }
+  };
 }
 
 /* ================= Settings ================= */
@@ -883,7 +972,7 @@ function renderSettings() {
 
 /* ================= boot ================= */
 // Keep in step with VERSION in sw.js; shown in Settings so it is easy to confirm a phone has the latest release.
-const APP_VERSION = "v7";
+const APP_VERSION = "v8";
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
