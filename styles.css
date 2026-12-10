@@ -588,3 +588,12 @@ textarea.input { min-height: 90px; resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
   .stub.stamping .stub-mark, .item .card.breathe, .tab.bump svg { animation: none; }
 }
+.ph-wrap { position: relative; flex: none; }
+.ph-del {
+  position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; padding: 0;
+  display: grid; place-items: center; border: 0; color: #fff; background: rgba(51, 48, 45, .72);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+.ph-del::before { content: ""; position: absolute; inset: -8px; }  /* larger touch area */
+.ph-del svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+.ph-del:hover { background: var(--stamp); }

@@ -1021,6 +1021,16 @@ function stubSheet(trip, it, day) {
     isCover: false, createdAt: Date.now(), tripTitle: T(trip.destination), lat: it.lat ?? null, lng: it.lng ?? null,
   };
   const photos = () => [...new Set([...(it.photos || []), ...(s.imageUrl ? [s.imageUrl] : [])])];
+  // Photos removed in this sheet. A stored photo is deleted for good only once no saved stub and no plan uses it
+  // (a saved stub may still show it until the user taps Update).
+  const removed = new Set();
+  const cleanupPhotos = () => {
+    const inUse = new Set([
+      ...store.listStubs().map(x => x.imageUrl),
+      ...store.listTrips().flatMap(tr => tr.versions.flatMap(v => v.days.flatMap(d => d.items.flatMap(x => x.photos || [])))),
+    ]);
+    for (const ref of removed) if (!inUse.has(ref)) { images.removePhoto(ref); removed.delete(ref); }
+  };
   let adjusting = false;
 
   const body = openSheet(`
@@ -1084,9 +1094,23 @@ function stubSheet(trip, it, day) {
   const drawPhotos = () => {
     $("#ph", body).innerHTML = `
       <button class="ph-tile none" data-ph="" aria-pressed="${!s.imageUrl}">${esc(t("stub_no_photo"))}</button>
-      ${photos().map(ref => `<button class="ph-tile" data-ph="${esc(ref)}" aria-pressed="${s.imageUrl === ref}"><img alt="" data-img="${esc(ref)}"></button>`).join("")}
+      ${photos().map(ref => `<div class="ph-wrap">
+        <button class="ph-tile" data-ph="${esc(ref)}" aria-pressed="${s.imageUrl === ref}"><img alt="" data-img="${esc(ref)}"></button>
+        <button class="ph-del" data-del="${esc(ref)}" aria-label="${esc(t("a_delPhoto"))}" title="${esc(t("a_delPhoto"))}">${ICON.x}</button>
+      </div>`).join("")}
       <button class="ph-tile add" id="phAdd">${ICON.plus}<span>${esc(t("stub_add_photo"))}</span></button>`;
     images.hydrate($("#ph", body));
+    $$("[data-del]", body).forEach(b => b.onclick = () => {
+      if (!confirm(t("c_delPhoto"))) return;
+      const ref = b.dataset.del;
+      it.photos = (it.photos || []).filter(p => p !== ref);
+      removed.add(ref);
+      if (s.imageUrl === ref) { s.imageUrl = it.photos[0] || ""; s.crop = { x: 50, y: 50, z: 1 }; $("#zm", body).value = 1; }
+      if (!s.imageUrl) { adjusting = false; $("#adj", body).hidden = true; }
+      store.saveTrip(trip);
+      cleanupPhotos();
+      drawPhotos(); drawPreview();
+    });
     $$("[data-ph]", body).forEach(b => b.onclick = () => {
       s.imageUrl = b.dataset.ph; s.crop = { x: 50, y: 50, z: 1 }; $("#zm", body).value = 1;
       if (!s.imageUrl) { adjusting = false; $("#adj", body).hidden = true; }
@@ -1118,6 +1142,7 @@ function stubSheet(trip, it, day) {
     $("#sv", body).disabled = true;
     s.serialNumber = (s.serialNumber || "").trim() || newSerial();
     store.saveStub(s);
+    cleanupPhotos();
     if (!existing && !motionOff()) await stampAndFly(pv);
     else closeSheet();
     toast(existing ? t("t_stub_updated") : t("t_stub_saved"));
@@ -1489,7 +1514,7 @@ function renderSettings() {
 
 /* ================= boot ================= */
 // Keep in step with VERSION in sw.js; shown in Settings so it is easy to confirm a phone has the latest release.
-const APP_VERSION = "v14";
+const APP_VERSION = "v15";
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hadController = !!navigator.serviceWorker.controller;
   const reg = navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
