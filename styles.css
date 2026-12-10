@@ -51,11 +51,17 @@
 }
 /* Simplified Chinese: Huninn lacks many simplified glyphs, so use a rounded SC font first. */
 html:lang(zh-Hans) { --font: "Clash Display", "ZCOOL KuaiLe", "Huninn", "Jua", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+/* Simplified text inside other languages (e.g. the "简体中文" button) gets the same SC font,
+   otherwise 简 falls back to a different system font. */
+:lang(zh-Hans) { font-family: "Clash Display", "ZCOOL KuaiLe", "Huninn", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body {
   font-family: var(--font);
+  /* The Chinese fonts have one weight only. Chrome/Edge's fake bold smudges dense characters
+     (e.g. 邊), so turn it off; Clash Display has real bold weights for Latin text. */
+  font-synthesis-weight: none;
   font-size: 16px;
   line-height: 1.5;
   color: var(--ink);
@@ -392,3 +398,6 @@ textarea.input { min-height: 90px; resize: vertical; }
   .sheet { align-items: center; padding: 24px; }
   .sheet-body { border-radius: 28px; max-height: 84dvh; }
 }
+
+/* iPhone/iPad Safari draws a clean fake bold, so keep it there for stronger Chinese headings. */
+@supports (-webkit-touch-callout: none) { body { font-synthesis-weight: auto; } }

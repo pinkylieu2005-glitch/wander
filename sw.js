@@ -2,7 +2,7 @@
 // Network-first. Every request carries a one-off query so it skips both the browser cache and
 // GitHub Pages' CDN copy (each kept up to 10 minutes); a new release then reaches phones on the
 // next open. Without network, the last copy saved here is used.
-const VERSION = "v11";
+const VERSION = "v12";
 const CACHE = "wander-" + VERSION;
 const ASSETS = ["./", "index.html", "styles.css", "icon.svg", "manifest.webmanifest",
   "js/app.js", "js/store.js", "js/tz.js", "js/ai.js", "js/maps.js", "js/stickers.js", "js/fx.js", "js/i18n.js", "js/currency.js"];
