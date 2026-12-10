@@ -163,12 +163,18 @@ p { margin: 0; }
 label.field { display: block; }
 label.field > span { display: block; font-size: 14px; color: var(--ink-2); margin: 0 0 6px 4px; }
 .input, select.input, textarea.input {
-  width: 100%; min-height: 48px; padding: 12px 16px; border-radius: var(--r-md);
-  border: 1px solid var(--taupe); background: var(--paper); font-size: 16px;
+  display: block; width: 100%; max-width: 100%; min-width: 0;
+  min-height: 48px; padding: 12px 16px; border-radius: var(--r-md);
+  border: 1px solid var(--taupe); background: var(--paper); font-size: 16px; line-height: 1.4;
 }
+/* iOS Safari gives date/time inputs a fixed native width that spills out of narrow grid cells.
+   Dropping the native appearance lets them shrink to their cell; tapping still opens the picker. */
+input.input[type="date"], input.input[type="time"] { -webkit-appearance: none; appearance: none; height: 48px; }
+.input::-webkit-date-and-time-value { text-align: left; margin: 0; }
 textarea.input { min-height: 90px; resize: vertical; }
 .input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 4px var(--lake-soft); }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grid2 > * { min-width: 0; }                 /* let grid cells shrink instead of overflowing */
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip {
@@ -275,7 +281,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 .versions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .timeline { position: relative; margin-top: 6px; }
-.item { display: grid; grid-template-columns: 58px 1fr; gap: 12px; }
+.item { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 12px; }
 .item .time { text-align: right; padding-top: 16px; font-weight: 600; font-size: 15px; color: var(--pine); }
 .item .time small { display: block; font-weight: 400; font-size: 12px; color: var(--ink-3); }
 .item .card { padding: 14px 16px; }
@@ -290,11 +296,11 @@ textarea.input { min-height: 90px; resize: vertical; }
 .item h3 { font-size: 16px; }
 .item .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .item .desc { margin-top: 8px; font-size: 14px; color: var(--ink-2); }
-.item .actions { display: flex; gap: 6px; margin-top: 10px; }
+.item .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .item .actions .icon-btn { width: 32px; height: 32px; }
 .item .actions .icon-btn svg { width: 15px; height: 15px; }
 
-.leg { display: grid; grid-template-columns: 58px 1fr; gap: 12px; margin: 4px 0; }
+.leg { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 12px; margin: 4px 0; }
 .leg .line { position: relative; }
 .leg .line::after { content: ""; position: absolute; right: 4px; top: 0; bottom: 0; border-right: 2px dotted rgba(27, 61, 50, .45); }
 .leg .info { display: flex; align-items: center; gap: 8px; padding: 6px 4px; font-size: 14px; color: var(--ink-2); }
@@ -350,6 +356,31 @@ textarea.input { min-height: 90px; resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* ===== Device sizes =====
+   phone  < 768px : single column, bottom-sheet dialogs (base styles above)
+   tablet ≥ 768px : wider content, roomier cards, timeline gets a wider time column
+   desktop ≥ 1100px: widest content, dialogs float centred instead of sliding from the bottom */
+@media (max-width: 359px) {                  /* very small phones: stack paired fields */
+  .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .view { padding-left: 12px; padding-right: 12px; }
+  .tab { min-width: 54px; }
+  .item, .leg { grid-template-columns: 48px minmax(0, 1fr); gap: 8px; }
+  .item .actions { gap: 2px; }
+}
 @media (min-width: 720px) {
   h1 { font-size: 38px; }
+}
+@media (min-width: 768px) {
+  .view { max-width: 720px; padding-left: 28px; padding-right: 28px; }
+  .grid2 { gap: 16px; }
+  .card { padding: 22px; }
+  .item, .leg { grid-template-columns: 72px minmax(0, 1fr); gap: 16px; }
+  .hero .sticker { width: 110px; }
+  .sheet-body { max-width: 640px; }
+}
+@media (min-width: 1100px) {
+  .view { max-width: 860px; }
+  h1 { font-size: 44px; }
+  .sheet { align-items: center; padding: 24px; }
+  .sheet-body { border-radius: 28px; max-height: 84dvh; }
 }

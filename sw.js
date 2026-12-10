@@ -1,5 +1,5 @@
 // Minimal offline cache so saved trips open without network.
-const CACHE = "wander-v5";
+const CACHE = "wander-v6";
 const ASSETS = ["./", "index.html", "styles.css", "icon.svg", "manifest.webmanifest",
   "js/app.js", "js/store.js", "js/tz.js", "js/ai.js", "js/maps.js", "js/stickers.js", "js/fx.js", "js/i18n.js"];
 
