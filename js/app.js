@@ -907,8 +907,8 @@ function scanSheet(trip) {
           }).join("")}
         </div>
         <button class="btn primary block" id="sa" style="margin-top:12px">${esc(t("scan_add", { n: found.length }))}</button>`;
-      const picks = () => $("[data-pick]", body).filter(c => c.checked).map(c => found[+c.dataset.pick]);
-      $("[data-pick]", body).forEach(c => c.onchange = () => { const n = picks().length; $("#sa", body).textContent = t("scan_add", { n }); $("#sa", body).disabled = !n; });
+      const picks = () => $$("[data-pick]", body).filter(c => c.checked).map(c => found[+c.dataset.pick]);
+      $$("[data-pick]", body).forEach(c => c.onchange = () => { const n = picks().length; $("#sa", body).textContent = t("scan_add", { n }); $("#sa", body).disabled = !n; });
       $("#sa", body).onclick = () => {
         const chosen = picks();
         trip.expenses = trip.expenses || [];
@@ -972,7 +972,7 @@ function renderSettings() {
 
 /* ================= boot ================= */
 // Keep in step with VERSION in sw.js; shown in Settings so it is easy to confirm a phone has the latest release.
-const APP_VERSION = "v8";
+const APP_VERSION = "v9";
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
